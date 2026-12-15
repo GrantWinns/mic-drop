@@ -12,6 +12,9 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var hotKeyLabel = ""
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Published var playSound: Bool = UserDefaults.standard.object(forKey: "playSound") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(playSound, forKey: "playSound") }
+    }
 
     private let defaults = UserDefaults.standard
     private var keyCode: UInt32 = AppModel.defaultKey
@@ -123,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        quitting = true
         model.mixer.resetAll()                       // every app back to its normal volume
         model.mic.setMuted(false)                    // the mic is always live again after quit
     }
@@ -189,8 +193,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.layer?.add(a, forKey: "shake")
     }
 
+    private let cues = Cues()
+    private var lastMuted: Bool?
+    private var quitting = false
+
     private func draw(muted: Bool) {
         guard let button = item.button else { return }
+        if let last = lastMuted, last != muted, model.playSound, !quitting { cues.play(muted: muted) }
+        lastMuted = muted
         setReminder(muted)
         if muted {
             button.image = AppDelegate.mutedImage
