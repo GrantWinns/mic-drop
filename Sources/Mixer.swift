@@ -60,21 +60,40 @@ final class Mixer: ObservableObject {
 
     func volume(_ id: String) -> Float { volumes[id] ?? 1 }
 
-    /// `fromSlider`: the slider sticks at 100%. It stops there when a drag reaches or crosses 100%,
-    /// however fast, and lets go only after the pointer moves a little further.
+    private var caughtAt: [String: Date] = [:]
+    private var lastRaw: [String: Float] = [:]
+    private static let hold: TimeInterval = 0.35
+
+    /// `fromSlider`: the slider sticks at 100%. When a drag reaches or crosses 100%, however fast,
+    /// the value stays at 100% for a short moment and then follows the pointer again.
     func setVolume(_ id: String, _ value: Float, fromSlider: Bool = false) {
         guard value.isFinite else { return }
         var v = max(0, min(Mixer.maxGain, value))
         if fromSlider {
+            lastRaw[id] = v
             let prev = volume(id)
-            let crossed = (prev < 1 && v >= 1) || (prev > 1 && v <= 1)
-            if prev == 1 {
-                if abs(v - 1) < 0.08 { v = 1 }
-            } else if crossed || abs(v - 1) < 0.04 {
+            if let t = caughtAt[id], Date().timeIntervalSince(t) < Mixer.hold {
+                v = 1                                   // still held at 100%
+            } else if prev == 1 {
+                if abs(v - 1) < 0.06 { v = 1 }
+            } else if (prev < 1 && v >= 1) || (prev > 1 && v <= 1) || abs(v - 1) < 0.04 {
                 v = 1
+                caughtAt[id] = Date()
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                DispatchQueue.main.asyncAfter(deadline: .now() + Mixer.hold) { [weak self] in self?.release(id) }
             }
         }
+        apply(id, v)
+    }
+
+    /// The hold at 100% is over: go to where the pointer is now.
+    private func release(_ id: String) {
+        caughtAt[id] = nil
+        guard let raw = lastRaw[id], abs(raw - 1) >= 0.06 else { return }
+        apply(id, raw)
+    }
+
+    private func apply(_ id: String, _ v: Float) {
         if v == 1 {
             volumes[id] = nil
             taps.removeValue(forKey: id)?.stop()
