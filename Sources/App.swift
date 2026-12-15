@@ -221,7 +221,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private static func mutedImage(height: CGFloat) -> NSImage {
-        let image = NSImage(size: NSSize(width: (height * 1.5).rounded(), height: height), flipped: false) { rect in
+        // The canvas is 2 points taller than the pill, with the space on top. Centered in the menu bar,
+        // that puts the pill 1 point lower, on the same line as the macOS indicator.
+        let image = NSImage(size: NSSize(width: (height * 1.5).rounded(), height: height + 2), flipped: false) { canvas in
+            let rect = NSRect(x: 0, y: 0, width: canvas.width, height: height)
             NSColor(srgbRed: 1, green: 0.12, blue: 0.12, alpha: 1).setFill()
             NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
             let config = NSImage.SymbolConfiguration(pointSize: (height * 0.58).rounded(), weight: .bold)
