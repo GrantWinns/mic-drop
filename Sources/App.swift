@@ -1,0 +1,180 @@
+import AppKit
+import Carbon.HIToolbox
+import ServiceManagement
+import SwiftUI
+
+/// Settings and the objects the whole app shares.
+final class AppModel: ObservableObject {
+    let mic = MicController()
+    let mixer = Mixer()
+    let hotKey = HotKey()
+
+    @Published private(set) var hotKeyLabel = ""
+    @Published var unmuteOnQuit: Bool { didSet { defaults.set(unmuteOnQuit, forKey: "unmuteOnQuit") } }
+    @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+
+    private let defaults = UserDefaults.standard
+    private var keyCode: UInt32 = AppModel.defaultKey
+    private var modifiers: UInt32 = AppModel.defaultModifiers
+
+    static let defaultKey = UInt32(kVK_ANSI_D)
+    static let defaultModifiers = UInt32(controlKey | shiftKey)
+    private static let allowedModifiers = UInt32(cmdKey | shiftKey | optionKey | controlKey)
+
+    init() {
+        unmuteOnQuit = defaults.object(forKey: "unmuteOnQuit") as? Bool ?? true
+
+        // Stored values are checked before use. Bad values fall back to the default shortcut.
+        if let code = defaults.object(forKey: "hotKeyCode") as? Int,
+           let mods = defaults.object(forKey: "hotKeyModifiers") as? Int,
+           AppModel.valid(code: code, modifiers: mods) {
+            keyCode = UInt32(code)
+            modifiers = UInt32(mods)
+        }
+        hotKeyLabel = HotKey.label(keyCode: keyCode, modifiers: modifiers)
+        hotKey.onPress = { [weak self] in self?.mic.toggle() }
+        if !hotKey.register(keyCode: keyCode, modifiers: modifiers) {
+            NSLog("Mic Drop: could not register the shortcut \(hotKeyLabel)")
+        }
+    }
+
+    static func valid(code: Int, modifiers: Int) -> Bool {
+        guard (0...127).contains(code), modifiers >= 0, modifiers <= Int(UInt32.max) else { return false }
+        let m = UInt32(modifiers)
+        guard m & ~allowedModifiers == 0 else { return false }
+        // Need Control, Option or Command, unless it is a function key. Shift alone would block typing.
+        return m & UInt32(cmdKey | optionKey | controlKey) != 0 || isFunctionKey(UInt32(code))
+    }
+
+    static func isFunctionKey(_ code: UInt32) -> Bool {
+        [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80].contains(code)
+    }
+
+    /// Changes the shortcut. Returns false, and keeps the old one, if macOS refuses the new one.
+    func setHotKey(code: UInt32, modifiers mods: UInt32) -> Bool {
+        guard AppModel.valid(code: Int(code), modifiers: Int(mods)), hotKey.register(keyCode: code, modifiers: mods) else {
+            restoreHotKey()
+            return false
+        }
+        keyCode = code
+        modifiers = mods
+        defaults.set(Int(code), forKey: "hotKeyCode")
+        defaults.set(Int(mods), forKey: "hotKeyModifiers")
+        hotKeyLabel = HotKey.label(keyCode: code, modifiers: mods)
+        return true
+    }
+
+    func restoreHotKey() { hotKey.register(keyCode: keyCode, modifiers: modifiers) }
+
+    func setLaunchAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            NSLog("Mic Drop: start at login failed: \(error.localizedDescription)")
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+
+@main
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private var model: AppModel!
+    private var item: NSStatusItem!
+    private let popover = NSPopover()
+    private var watch: Any?
+    private var signals: [DispatchSourceSignal] = []
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        model = AppModel()
+
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.target = self
+            button.action = #selector(clicked)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        watch = model.mic.$muted.receive(on: DispatchQueue.main).sink { [weak self] in self?.draw(muted: $0) }
+        draw(muted: model.mic.muted)
+
+        popover.behavior = .transient
+        popover.delegate = self
+        popover.contentViewController = NSHostingController(rootView: PanelView(model: model, mic: model.mic, mixer: model.mixer))
+
+        // `kill` and Ctrl-C go through the normal quit, so the cleanup below always runs.
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN)
+            let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            src.setEventHandler { NSApp.terminate(nil) }
+            src.resume()
+            signals.append(src)
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model.mixer.resetAll()                       // every app back to its normal volume
+        if model.unmuteOnQuit { model.mic.setMuted(false) }
+    }
+
+    @objc private func clicked() {
+        let event = NSApp.currentEvent
+        let wantsPanel = event?.type == .rightMouseUp
+            || event?.modifierFlags.contains(.option) == true
+            || event?.modifierFlags.contains(.control) == true
+        if wantsPanel { togglePanel() } else { model.mic.toggle() }
+    }
+
+    private func togglePanel() {
+        if popover.isShown {
+            popover.performClose(nil)
+        } else if let button = item.button {
+            model.mixer.setVisible(true)
+            NSApp.activate(ignoringOtherApps: true)
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        model.mixer.setVisible(false)
+        model.restoreHotKey()   // in case the panel closed while a new shortcut was being recorded
+    }
+
+    private func draw(muted: Bool) {
+        guard let button = item.button else { return }
+        if muted {
+            button.image = AppDelegate.mutedImage
+            button.toolTip = "Mic is muted (\(model.hotKeyLabel))"
+        } else {
+            let image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Mic is live")
+            image?.isTemplate = true
+            button.image = image
+            button.toolTip = "Mic is live (\(model.hotKeyLabel))"
+        }
+    }
+
+    private static let mutedImage: NSImage = {
+        let image = NSImage(size: NSSize(width: 30, height: 20), flipped: false) { rect in
+            NSColor(srgbRed: 1, green: 0.12, blue: 0.12, alpha: 1).setFill()
+            NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 1), xRadius: 6, yRadius: 6).fill()
+            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .bold)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+            if let symbol = NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config) {
+                let s = symbol.size
+                symbol.draw(in: NSRect(x: (rect.width - s.width) / 2, y: (rect.height - s.height) / 2, width: s.width, height: s.height))
+            }
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "Mic is muted"
+        return image
+    }()
+}
