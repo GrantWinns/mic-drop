@@ -18,7 +18,7 @@ The mute works for all apps at the same time (Zoom, Meet, FaceTime and so on), b
 
 In the panel, each app that plays audio has a slider from 0% to 150% and a mute button. **Reset all** puts all apps back to 100%.
 
-When Mic Drop quits, all app volumes go back to normal and the mic is always unmuted.
+When Mic Drop quits, all app volumes go back to normal and the mic is always unmuted. A small helper does the same if Mic Drop crashes or is force-quit.
 
 ## Install
 

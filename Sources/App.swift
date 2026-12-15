@@ -84,6 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var signals: [DispatchSourceSignal] = []
 
     static func main() {
+        let args = CommandLine.arguments
+        if args.count == 3, args[1] == "--watchdog", let parent = pid_t(args[2]), parent > 1 {
+            Watchdog.run(parent: parent)
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -93,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = AppModel()
+        Watchdog.start()
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
@@ -215,4 +220,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         image.accessibilityDescription = "Mic is muted"
         return image
     }()
+}
+
+/// A second copy of this program that only waits for the main app to end.
+/// If Mic Drop crashes or is force-quit while the mic is muted, the watchdog turns the mic back on.
+/// After a normal quit there is nothing left to do, and it just exits.
+enum Watchdog {
+    static func start() {
+        guard let exe = Bundle.main.executableURL else { return }
+        let p = Process()
+        p.executableURL = exe
+        p.arguments = ["--watchdog", "\(getpid())"]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+    }
+
+    static func run(parent: pid_t) -> Never {
+        let finish = {
+            usleep(300_000)               // let a normal quit finish its own cleanup first
+            MicController.unmuteStored()
+            exit(0)
+        }
+        let source = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
+        source.setEventHandler(handler: finish)
+        source.resume()
+        if kill(parent, 0) != 0 { finish() }   // the app was already gone
+        dispatchMain()
+    }
 }

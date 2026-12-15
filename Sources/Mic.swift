@@ -31,12 +31,54 @@ final class MicController: ObservableObject {
             touched.removeAll()
         }
         muted = on
+        persist()
     }
 
     /// Called at quit: put back every device this app muted.
     func restore() {
         for d in touched { apply(d, mute: false) }
         touched.removeAll()
+        persist()
+    }
+
+    // MARK: - Crash safety
+
+    private static let storeKey = "mutedDevices"
+
+    /// Saves which mics are muted (device UID -> saved input volume, or -1 for a mute switch).
+    /// The watchdog helper reads this if Mic Drop dies without a normal quit.
+    private func persist() {
+        var record: [String: Double] = [:]
+        for d in touched {
+            guard let uid = CA.string(d, CA.addr(kAudioDevicePropertyDeviceUID)) else { continue }
+            record[uid] = savedVolume[d].map(Double.init) ?? -1
+        }
+        let defaults = UserDefaults.standard
+        if record.isEmpty { defaults.removeObject(forKey: MicController.storeKey) }
+        else { defaults.set(record, forKey: MicController.storeKey) }
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+    }
+
+    /// Run by the watchdog after a crash or force-quit: unmute every mic in the saved record.
+    static func unmuteStored() {
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        let defaults = UserDefaults.standard
+        guard let record = defaults.dictionary(forKey: storeKey) as? [String: Double], !record.isEmpty else { return }
+        let muteAddr = CA.addr(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeInput)
+        for d in CA.objects(CA.system, CA.addr(kAudioHardwarePropertyDevices)) {
+            guard let uid = CA.string(d, CA.addr(kAudioDevicePropertyDeviceUID)), let saved = record[uid] else { continue }
+            if CA.has(d, muteAddr), CA.settable(d, muteAddr) {
+                CA.set(d, muteAddr, UInt32(0))
+            } else {
+                let v = Float32(saved > 0 && saved <= 1 ? saved : 0.75)
+                for e in [UInt32(0), 1, 2] {
+                    let a = CA.addr(kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeInput, element: e)
+                    if CA.has(d, a), CA.settable(d, a) { CA.set(d, a, v) }
+                }
+            }
+        }
+        defaults.removeObject(forKey: storeKey)
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
     }
 
     /// True when another app has the microphone open, for example a call.
@@ -61,6 +103,7 @@ final class MicController: ObservableObject {
         attach()
         if muted { apply(device, mute: true) }   // a new mic (AirPods, headset) must be muted too
         else { muted = read(device) }
+        persist()
     }
 
     private func attach() {
@@ -75,7 +118,9 @@ final class MicController: ObservableObject {
                 let now = self.read(self.device)
                 if now != self.muted {
                     self.muted = now
-                    if !now { self.touched.remove(self.device) }
+                    // The red icon means "Mic Drop will unmute this", whoever muted it.
+                    if now { self.touched.insert(self.device) } else { self.touched.remove(self.device) }
+                    self.persist()
                 }
             })
         }
