@@ -66,8 +66,30 @@ final class AppTap {
         }
         guard status == noErr else { stop(); throw TapError(step: "io", status: status) }
 
+        if let procID { AppTap.useOnlyLastInput(of: aggregateID, proc: procID) }
         status = AudioDeviceStart(aggregateID, procID)
         guard status == noErr else { stop(); throw TapError(step: "start", status: status) }
+    }
+
+    /// If the output device also has a mic (a USB headset), its input streams come before the tap.
+    /// Turn them off, so Mic Drop never opens that mic.
+    @discardableResult
+    static func useOnlyLastInput(of aggregateID: AudioObjectID, proc procID: AudioDeviceIOProcID) -> OSStatus {
+        let count = CA.objects(aggregateID, CA.addr(kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput)).count
+        guard count > 1 else { return noErr }
+        let flags = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!
+        let size = flags + count * MemoryLayout<UInt32>.size
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: max(size, MemoryLayout<AudioHardwareIOProcStreamUsage>.size),
+                                                   alignment: MemoryLayout<AudioHardwareIOProcStreamUsage>.alignment)
+        defer { raw.deallocate() }
+        let usage = raw.assumingMemoryBound(to: AudioHardwareIOProcStreamUsage.self)
+        usage.pointee.mIOProc = unsafeBitCast(procID, to: UnsafeMutableRawPointer.self)
+        usage.pointee.mNumberStreams = UInt32(count)
+        for i in 0..<count {
+            raw.storeBytes(of: i == count - 1 ? 1 : 0, toByteOffset: flags + i * MemoryLayout<UInt32>.size, as: UInt32.self)
+        }
+        var a = CA.addr(kAudioDevicePropertyIOProcStreamUsage, scope: kAudioDevicePropertyScopeInput)
+        return AudioObjectSetPropertyData(aggregateID, &a, 0, nil, UInt32(size), raw)
     }
 
     deinit { stop() }

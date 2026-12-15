@@ -11,6 +11,10 @@ final class AppModel: ObservableObject {
     let hotKey = HotKey()
 
     @Published private(set) var hotKeyLabel = ""
+    /// Shown in the panel if macOS refused the shortcut at launch.
+    @Published private(set) var hotKeyProblem: String?
+    /// Goes up each time the panel closes. The shortcut recorder stops when it changes.
+    @Published var panelCloses = 0
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var shakeReminder: Bool = UserDefaults.standard.object(forKey: "shakeReminder") as? Bool ?? true {
         didSet { UserDefaults.standard.set(shakeReminder, forKey: "shakeReminder") }
@@ -55,7 +59,7 @@ final class AppModel: ObservableObject {
         hotKeyLabel = HotKey.label(keyCode: keyCode, modifiers: modifiers)
         hotKey.onPress = { [weak self] in self?.mic.toggle() }
         if !hotKey.register(keyCode: keyCode, modifiers: modifiers) {
-            NSLog("Mic Drop: could not register the shortcut \(hotKeyLabel)")
+            hotKeyProblem = "The shortcut \(hotKeyLabel) does not work. Choose another one in Settings."
         }
     }
 
@@ -65,6 +69,22 @@ final class AppModel: ObservableObject {
         guard m & ~allowedModifiers == 0 else { return false }
         // Need Control, Option or Command, unless it is a function key. Shift alone would block typing.
         return m & UInt32(cmdKey | optionKey | controlKey) != 0 || isFunctionKey(UInt32(code))
+    }
+
+    /// Why a new shortcut is a bad choice, or nil if it is fine. The shortcut works in every app,
+    /// so one modifier with a letter (Command-C, for example) would take that key away everywhere.
+    static func conflict(code: UInt32, modifiers: UInt32) -> String? {
+        if modifiers.nonzeroBitCount < 2, !isFunctionKey(code) { return "Use two modifier keys, for example ⌃⇧." }
+        let shiftCommand = UInt32(cmdKey | shiftKey)
+        if modifiers == shiftCommand, [6, 9, 17].contains(code) { return "Many apps use that shortcut." }   // Z, V, T
+        var list: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&list) == noErr, let keys = list?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        let taken = keys.contains {
+            ($0[kHISymbolicHotKeyEnabled as String] as? Bool) == true
+                && ($0[kHISymbolicHotKeyCode as String] as? Int) == Int(code)
+                && (($0[kHISymbolicHotKeyModifiers as String] as? Int) ?? 0) & Int(allowedModifiers) == Int(modifiers)
+        }
+        return taken ? "macOS uses that shortcut." : nil
     }
 
     static func isFunctionKey(_ code: UInt32) -> Bool {
@@ -82,6 +102,7 @@ final class AppModel: ObservableObject {
         defaults.set(Int(code), forKey: "hotKeyCode")
         defaults.set(Int(mods), forKey: "hotKeyModifiers")
         hotKeyLabel = HotKey.label(keyCode: code, modifiers: mods)
+        hotKeyProblem = nil
         return true
     }
 
@@ -215,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         closedAt = Date()
+        model.panelCloses += 1
         model.mixer.setVisible(false)
         anchor.orderOut(nil)
         model.restoreHotKey()   // in case the panel closed while a new shortcut was being recorded

@@ -49,12 +49,12 @@ final class Mixer: ObservableObject {
         timer?.invalidate()
         timer = nil
         if on {
-            error = nil
             refresh()
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
             timer?.tolerance = 0.3
         } else {
             seen = seen.filter { volumes[$0] != nil }
+            error = nil     // cleared on close, so an error from while the panel was closed is still shown
         }
     }
 
@@ -164,6 +164,8 @@ final class Mixer: ObservableObject {
                 taps[id] = nil
                 volumes[id] = nil
                 beforeMute[id] = nil
+                caughtAt[id] = nil
+                lastRaw[id] = nil
             }
         }
 

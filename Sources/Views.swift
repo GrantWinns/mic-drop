@@ -54,6 +54,9 @@ struct PanelView: View {
             }
         }
 
+        if let problem = model.hotKeyProblem {
+            Text(problem).font(.system(size: 11)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true)
+        }
         if let error = mixer.error {
             Text(error).font(.system(size: 11)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true)
         }
@@ -213,6 +216,7 @@ struct ShortcutRecorder: View {
             }
         }
         .onDisappear { if recording { stop(restore: true) } }
+        .onReceive(model.$panelCloses.dropFirst()) { _ in if recording { stop(restore: true) } }
     }
 
     private func start() {
@@ -240,6 +244,7 @@ struct ShortcutRecorder: View {
             message = "Add Control, Option or Command."
             return
         }
+        if let problem = AppModel.conflict(code: code, modifiers: mods) { message = problem; return }
         stop(restore: false)
         message = model.setHotKey(code: code, modifiers: mods) ? nil : "That shortcut is taken."
     }

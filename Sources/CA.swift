@@ -22,7 +22,7 @@ enum CA {
         return AudioObjectIsPropertySettable(obj, &a, &s) == noErr && s.boolValue
     }
 
-    static func get<T>(_ obj: AudioObjectID, _ a: AudioObjectPropertyAddress, default d: T) -> T? {
+    static func get<T: BitwiseCopyable>(_ obj: AudioObjectID, _ a: AudioObjectPropertyAddress, default d: T) -> T? {
         var a = a
         var v = d
         var size = UInt32(MemoryLayout<T>.size)
@@ -31,7 +31,7 @@ enum CA {
     }
 
     @discardableResult
-    static func set<T>(_ obj: AudioObjectID, _ a: AudioObjectPropertyAddress, _ value: T) -> OSStatus {
+    static func set<T: BitwiseCopyable>(_ obj: AudioObjectID, _ a: AudioObjectPropertyAddress, _ value: T) -> OSStatus {
         var a = a
         var v = value
         return withUnsafeBytes(of: &v) { AudioObjectSetPropertyData(obj, &a, 0, nil, UInt32(MemoryLayout<T>.size), $0.baseAddress!) }

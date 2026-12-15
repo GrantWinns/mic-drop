@@ -14,89 +14,99 @@ final class MicController: ObservableObject {
     var allowedApps: Set<String> = [] { didSet { if allowedApps != oldValue { updateWatch() } } }
     private let users = MicUsers()
 
-    private var device = AudioObjectID(kAudioObjectUnknown)
-    private var touched: Set<AudioObjectID> = []          // devices this app muted
-    private var savedVolume: [AudioObjectID: Float32] = [:] // for devices with no mute switch
-    private var deviceListener: CA.Listener?
+    private var device = AudioObjectID(kAudioObjectUnknown)   // the default input; the icon shows its state
+    /// Mics this app muted: device UID -> input volume to put back, or -1 for a mute switch.
+    /// UIDs stay the same when a mic is unplugged and plugged in again. Saved on disk for the crash helper.
+    private var held: [String: Double] = [:] { didSet { if held != oldValue { MicController.save(held) } } }
+    private var systemListeners: [CA.Listener] = []
     private var muteListeners: [CA.Listener] = []
+    private var muteRequest = 0
 
-    private let muteAddr = CA.addr(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeInput)
+    private static let muteAddr = CA.addr(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeInput)
 
     init() {
-        deviceListener = CA.listen(CA.system, CA.addr(kAudioHardwarePropertyDefaultInputDevice)) { [weak self] in
-            self?.inputDeviceChanged()
+        held = MicController.load()   // only mics that were unplugged at the last unmute
+        systemListeners = [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDevices].map { selector in
+            CA.listen(CA.system, CA.addr(selector)) { [weak self] in self?.devicesChanged() }
         }
         users.onChange = { [weak self] in self?.evaluateBypass() }
         attach()
-        muted = read(device)
-        if muted { touched.insert(device); persist() }   // red always means "Mic Drop will unmute this"
+        releaseHeld()
+        if Mic.isMuted(device) { muted = holdAll() }
     }
 
     func toggle() { setMuted(!muted) }
 
     func setMuted(_ on: Bool) {
+        muteRequest += 1
         bypassing = false
-        if on {
-            apply(device, mute: true)
-            // Trust the device, not the request. Some virtual and USB mics cannot be muted at all.
-            muted = read(device)
-            if !muted {
-                touched.remove(device)
-                NSSound.beep()
-            }
-        } else {
-            for d in touched.union([device]) { apply(d, mute: false) }
-            touched.removeAll()
+        guard on else {
+            releaseHeld()
             muted = false
+            return
         }
-        persist()
+        guard holdAll() else { muteFailed(); return }
+        muted = true
+        // Trust the device, not the request. Some devices need a moment, so look again shortly after.
+        let request = muteRequest
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self, self.muteRequest == request, self.muted, !self.bypassing else { return }
+            if !Mic.isMuted(self.device) { self.muteFailed() }
+        }
     }
 
-    /// Called at quit: put back every device this app muted.
-    func restore() {
-        for d in touched { apply(d, mute: false) }
-        touched.removeAll()
-        persist()
+    /// The default mic cannot be muted (some virtual and USB mics). Never show red for a live mic.
+    private func muteFailed() {
+        releaseHeld()
+        muted = false
+        NSSound.beep()
     }
+
+    // MARK: - Mute and unmute all mics
+
+    /// Mutes every real mic, so an app that uses a mic other than the default one is muted too.
+    /// Returns false if the default mic cannot be muted.
+    private func holdAll() -> Bool {
+        for d in Mic.all() where d != device { hold(d) }
+        return hold(device)
+    }
+
+    @discardableResult
+    private func hold(_ d: AudioObjectID) -> Bool {
+        guard let uid = Mic.uid(d) else { return false }
+        if held[uid] == nil {
+            // Another mic that was already muted is not ours. Leave it alone, now and at unmute.
+            if d != device, Mic.isMuted(d) { return true }
+            guard let saved = Mic.valueToRestore(d) else { return false }
+            held[uid] = saved
+        }
+        let ok = Mic.mute(d)
+        if !ok { held[uid] = nil }
+        return ok
+    }
+
+    /// Unmutes the mics this app muted. A mic that is unplugged now stays on the list until it is back.
+    private func releaseHeld() { held = Mic.unmute(held) }
 
     // MARK: - Crash safety
 
     private static let storeKey = "mutedDevices"
 
-    /// Saves which mics are muted (device UID -> saved input volume, or -1 for a mute switch).
-    /// The watchdog helper reads this if Mic Drop dies without a normal quit.
-    private func persist() {
-        var record: [String: Double] = [:]
-        for d in touched {
-            guard let uid = CA.string(d, CA.addr(kAudioDevicePropertyDeviceUID)) else { continue }
-            record[uid] = savedVolume[d].map(Double.init) ?? -1
-        }
-        let defaults = UserDefaults.standard
-        if record.isEmpty { defaults.removeObject(forKey: MicController.storeKey) }
-        else { defaults.set(record, forKey: MicController.storeKey) }
+    private static func load() -> [String: Double] {
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        return UserDefaults.standard.dictionary(forKey: storeKey) as? [String: Double] ?? [:]
+    }
+
+    private static func save(_ record: [String: Double]) {
+        if record.isEmpty { UserDefaults.standard.removeObject(forKey: storeKey) }
+        else { UserDefaults.standard.set(record, forKey: storeKey) }
         CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
     }
 
-    /// Run by the watchdog after a crash or force-quit: unmute every mic in the saved record.
+    /// Run by the helper after a crash or force-quit, and at launch: unmute every mic in the saved record.
     static func unmuteStored() {
-        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
-        let defaults = UserDefaults.standard
-        guard let record = defaults.dictionary(forKey: storeKey) as? [String: Double], !record.isEmpty else { return }
-        let muteAddr = CA.addr(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeInput)
-        for d in CA.objects(CA.system, CA.addr(kAudioHardwarePropertyDevices)) {
-            guard let uid = CA.string(d, CA.addr(kAudioDevicePropertyDeviceUID)), let saved = record[uid] else { continue }
-            if CA.has(d, muteAddr), CA.settable(d, muteAddr) {
-                CA.set(d, muteAddr, UInt32(0))
-            } else {
-                let v = Float32(saved > 0 && saved <= 1 ? saved : 0.75)
-                for e in [UInt32(0), 1, 2] {
-                    let a = CA.addr(kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeInput, element: e)
-                    if CA.has(d, a), CA.settable(d, a) { CA.set(d, a, v) }
-                }
-            }
-        }
-        defaults.removeObject(forKey: storeKey)
-        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        let record = load()
+        if !record.isEmpty { save(Mic.unmute(record)) }
     }
 
     /// True when another app has the mic open and cannot hear anything, for example a call while muted.
@@ -115,79 +125,114 @@ final class MicController: ObservableObject {
         let pass = !active.isEmpty && active.isSubset(of: allowedApps)
         if pass, !bypassing {
             bypassing = true
-            apply(device, mute: false)
+            _ = Mic.unmute(held)      // `held` keeps the list, to mute the same mics again
         } else if !pass, bypassing {
-            if muted { apply(device, mute: true) }
+            if muted, !holdAll() { muteFailed() }
             bypassing = false
         }
     }
 
-    // MARK: - Private
+    // MARK: - Device changes
 
-    private func inputDeviceChanged() {
+    /// The default input changed, or a mic was plugged in or removed.
+    private func devicesChanged() {
+        let old = device
         attach()
-        bypassing = false
-        if muted { apply(device, mute: true) }   // a new mic (AirPods, headset) must be muted too
-        muted = read(device)
-        if muted { touched.insert(device) } else { touched.remove(device) }
-        evaluateBypass()
-        persist()
+        if muted {
+            if bypassing {
+                if device != old { bypassing = false } else { return }
+            }
+            if holdAll() { evaluateBypass() } else { muteFailed() }
+        } else {
+            releaseHeld()             // a mic that was unplugged while muted is back
+            if device != old, Mic.isMuted(device) { muted = holdAll() }
+        }
     }
 
     private func attach() {
+        let now = CA.get(CA.system, CA.addr(kAudioHardwarePropertyDefaultInputDevice), default: AudioObjectID(kAudioObjectUnknown)) ?? AudioObjectID(kAudioObjectUnknown)
+        guard now != device else { return }
         muteListeners.forEach(CA.unlisten)
         muteListeners.removeAll()
-        device = CA.get(CA.system, CA.addr(kAudioHardwarePropertyDefaultInputDevice), default: AudioObjectID(kAudioObjectUnknown)) ?? AudioObjectID(kAudioObjectUnknown)
+        device = now
         guard device != kAudioObjectUnknown else { return }
         // Keep the icon correct if another app or System Settings changes the mute.
-        for a in [muteAddr, volumeAddr(0)] where CA.has(device, a) {
+        for a in [MicController.muteAddr, Mic.volumeAddr(0)] where CA.has(device, a) {
             muteListeners.append(CA.listen(device, a) { [weak self] in
                 guard let self, !self.bypassing else { return }
-                let now = self.read(self.device)
-                if now != self.muted {
-                    self.muted = now
-                    // The red icon means "Mic Drop will unmute this", whoever muted it.
-                    if now { self.touched.insert(self.device) } else { self.touched.remove(self.device) }
-                    self.persist()
-                }
+                let now = Mic.isMuted(self.device)
+                guard now != self.muted else { return }
+                if now { self.muted = self.holdAll() } else { self.releaseHeld(); self.muted = false }
             })
         }
     }
+}
 
-    private func volumeAddr(_ element: UInt32) -> AudioObjectPropertyAddress {
+/// Reads and sets the mute of one input device.
+enum Mic {
+    private static let muteAddr = CA.addr(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeInput)
+
+    static func uid(_ d: AudioObjectID) -> String? {
+        d == kAudioObjectUnknown ? nil : CA.string(d, CA.addr(kAudioDevicePropertyDeviceUID))
+    }
+
+    /// All real input devices. Virtual and combined devices often carry app audio, not a voice, so they are left alone.
+    static func all() -> [AudioObjectID] {
+        CA.objects(CA.system, CA.addr(kAudioHardwarePropertyDevices)).filter { d in
+            let transport = CA.get(d, CA.addr(kAudioDevicePropertyTransportType), default: UInt32(0)) ?? 0
+            return transport != kAudioDeviceTransportTypeVirtual
+                && transport != kAudioDeviceTransportTypeAggregate
+                && transport != kAudioDeviceTransportTypeAutoAggregate
+                && !CA.objects(d, CA.addr(kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput)).isEmpty
+        }
+    }
+
+    static func volumeAddr(_ element: UInt32) -> AudioObjectPropertyAddress {
         CA.addr(kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeInput, element: element)
     }
 
-    private func volumeElements(_ d: AudioObjectID) -> [UInt32] {
+    private static func hasSwitch(_ d: AudioObjectID) -> Bool { CA.has(d, muteAddr) && CA.settable(d, muteAddr) }
+
+    private static func volumeElements(_ d: AudioObjectID) -> [UInt32] {
         [0, 1, 2].filter { CA.has(d, volumeAddr($0)) && CA.settable(d, volumeAddr($0)) }
     }
 
-    private func read(_ d: AudioObjectID) -> Bool {
-        guard d != kAudioObjectUnknown else { return false }
-        if CA.has(d, muteAddr), CA.settable(d, muteAddr), let v = CA.get(d, muteAddr, default: UInt32(0)) { return v != 0 }
-        if let e = volumeElements(d).first, let v = CA.get(d, volumeAddr(e), default: Float32(1)) { return v == 0 }
-        return false
+    private static func volume(_ d: AudioObjectID) -> Float32? {
+        volumeElements(d).first.flatMap { CA.get(d, volumeAddr($0), default: Float32(1)) }
     }
 
-    private func apply(_ d: AudioObjectID, mute: Bool) {
-        guard d != kAudioObjectUnknown else { return }
-        if mute { touched.insert(d) }
-        if CA.has(d, muteAddr), CA.settable(d, muteAddr) {
-            CA.set(d, muteAddr, UInt32(mute ? 1 : 0))
-            return
-        }
-        // No mute switch on this device: use the input volume.
+    static func isMuted(_ d: AudioObjectID) -> Bool {
+        guard d != kAudioObjectUnknown else { return false }
+        if hasSwitch(d) { return (CA.get(d, muteAddr, default: UInt32(0)) ?? 0) != 0 }
+        return volume(d) == 0
+    }
+
+    /// -1 for a mute switch, else the input volume to put back. Nil if the device cannot be muted.
+    static func valueToRestore(_ d: AudioObjectID) -> Double? {
+        if hasSwitch(d) { return -1 }
+        return volume(d).map { $0 > 0 ? Double($0) : 0.75 }
+    }
+
+    static func mute(_ d: AudioObjectID) -> Bool {
+        if hasSwitch(d) { return CA.set(d, muteAddr, UInt32(1)) == noErr }
+        return setVolume(d, 0)
+    }
+
+    private static func setVolume(_ d: AudioObjectID, _ v: Float32) -> Bool {
         let elements = volumeElements(d)
-        guard let first = elements.first else { return }
-        if mute {
-            if let v = CA.get(d, volumeAddr(first), default: Float32(1)), v > 0 { savedVolume[d] = v }
-            for e in elements { CA.set(d, volumeAddr(e), Float32(0)) }
-        } else {
-            // Only change the input volume if this app set it to zero. Never touch a mic that was not muted.
-            let current = CA.get(d, volumeAddr(first), default: Float32(1)) ?? 1
-            let saved = savedVolume.removeValue(forKey: d)
-            guard saved != nil || current == 0 else { return }
-            for e in elements { CA.set(d, volumeAddr(e), saved ?? 0.75) }
+        return !elements.isEmpty && elements.map { CA.set(d, volumeAddr($0), v) }.allSatisfy { $0 == noErr }
+    }
+
+    /// Unmutes the mics in `record` that are connected. Returns the ones that are not.
+    static func unmute(_ record: [String: Double]) -> [String: Double] {
+        guard !record.isEmpty else { return record }
+        var left = record
+        for d in CA.objects(CA.system, CA.addr(kAudioHardwarePropertyDevices)) {
+            guard let uid = uid(d), let saved = record[uid] else { continue }
+            if hasSwitch(d) { CA.set(d, muteAddr, UInt32(0)) }
+            else { _ = setVolume(d, Float32(saved > 0 && saved <= 1 ? saved : 0.75)) }
+            left[uid] = nil
         }
+        return left
     }
 }
