@@ -217,9 +217,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private static let mutedImage: NSImage = {
-        let image = NSImage(size: NSSize(width: 30, height: 20), flipped: false) { rect in
+        let image = NSImage(size: NSSize(width: 42, height: 22), flipped: false) { rect in
             NSColor(srgbRed: 1, green: 0.12, blue: 0.12, alpha: 1).setFill()
-            NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 1), xRadius: 6, yRadius: 6).fill()
+            let pill = rect.insetBy(dx: 0.5, dy: 0.5)   // a full capsule, as tall as the menu bar allows
+            NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
             let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .bold)
                 .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
             if let symbol = NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: nil)?
