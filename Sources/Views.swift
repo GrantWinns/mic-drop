@@ -115,7 +115,6 @@ struct SettingsView: View {
         }
         ShortcutRecorder(model: model)
         Toggle("Start at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
-        Toggle("Unmute mic when Mic Drop quits", isOn: $model.unmuteOnQuit)
         Text("Left-click the menu bar icon to mute. Right-click it to open this panel.")
             .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
     }

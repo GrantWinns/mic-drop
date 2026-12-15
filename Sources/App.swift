@@ -11,7 +11,6 @@ final class AppModel: ObservableObject {
     let hotKey = HotKey()
 
     @Published private(set) var hotKeyLabel = ""
-    @Published var unmuteOnQuit: Bool { didSet { defaults.set(unmuteOnQuit, forKey: "unmuteOnQuit") } }
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     private let defaults = UserDefaults.standard
@@ -23,7 +22,6 @@ final class AppModel: ObservableObject {
     private static let allowedModifiers = UInt32(cmdKey | shiftKey | optionKey | controlKey)
 
     init() {
-        unmuteOnQuit = defaults.object(forKey: "unmuteOnQuit") as? Bool ?? true
 
         // Stored values are checked before use. Bad values fall back to the default shortcut.
         if let code = defaults.object(forKey: "hotKeyCode") as? Int,
@@ -121,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model.mixer.resetAll()                       // every app back to its normal volume
-        if model.unmuteOnQuit { model.mic.setMuted(false) }
+        model.mic.setMuted(false)                    // the mic is always live again after quit
     }
 
     @objc private func clicked() {
