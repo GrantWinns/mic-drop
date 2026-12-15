@@ -17,6 +17,8 @@ struct PanelView: View {
         }
         .padding(14)
         .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
+        .onReceive(model.$panelCloses.dropFirst()) { _ in showSettings = false }   // always open on the volumes
     }
 
     @ViewBuilder private var main: some View {
@@ -142,7 +144,7 @@ struct SettingsView: View {
                 }
             }
             Divider().padding(.leading, 30)
-            SettingsToggle(symbol: "iphone.radiowaves.left.and.right", title: "Shake icon when muted on a call", isOn: $model.shakeReminder)
+            SettingsToggle(symbol: "iphone.radiowaves.left.and.right", title: "Shake if muted on a call", isOn: $model.shakeReminder)
         }
 
         AllowedAppsView(model: model)

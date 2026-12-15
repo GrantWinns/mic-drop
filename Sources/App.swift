@@ -119,10 +119,10 @@ final class AppModel: ObservableObject {
 }
 
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel!
     private var item: NSStatusItem!
-    private let popover = NSPopover()
+    private var panel: MenuPanel!
     private var watch: Any?
     private var shakeWatch: Any?
     private var bypassWatch: Any?
@@ -162,9 +162,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self.setReminder(on && self.model.mic.muted)
         }
 
-        popover.behavior = .transient
-        popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: PanelView(model: model, mic: model.mic, mixer: model.mixer))
+        panel = MenuPanel(PanelView(model: model, mic: model.mic, mixer: model.mixer))
+        panel.onClose = { [weak self] in self?.panelClosed() }
 
         // `kill` and Ctrl-C go through the normal quit, so the cleanup below always runs.
         for sig in [SIGTERM, SIGINT] {
@@ -188,57 +187,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             || event?.modifierFlags.contains(.option) == true
             || event?.modifierFlags.contains(.control) == true
         // A click on the icon while the panel is open (or just closed by this same click) only closes it.
-        if popover.isShown { popover.performClose(nil); return }
+        if panel.isVisible { panel.dismiss(); return }
         if Date().timeIntervalSince(closedAt) < 0.4 { return }
         if wantsPanel { togglePanel() } else { model.mic.toggle() }
     }
 
     private func togglePanel() {
-        if popover.isShown {
-            popover.performClose(nil)
-        } else if let button = item.button {
-            model.mixer.setVisible(true)
-            NSApp.activate(ignoringOtherApps: true)
-            // The panel hangs from an invisible window placed over the icon, not from the icon itself.
-            // The icon changes width on mute, and a panel tied to it would slide sideways.
-            if let host = button.window, let view = anchor.contentView {
-                anchor.setFrame(host.convertToScreen(button.convert(button.bounds, to: nil)), display: false)
-                anchor.orderFront(nil)
-                popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
-            } else {
-                popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            }
-            popover.contentViewController?.view.window?.makeKey()
-            // Pull the panel up so it touches the menu bar.
-            if let win = popover.contentViewController?.view.window, let bar = button.window {
-                var f = win.frame
-                let gap = bar.frame.minY - f.maxY
-                if gap > 0 {
-                    f.origin.y += gap + 3
-                    win.setFrame(f, display: true)
-                }
-            }
+        if panel.isVisible { panel.dismiss(); return }
+        guard let button = item.button, let window = button.window else { return }
+        model.mixer.setVisible(true)
+        var icon = window.convertToScreen(button.convert(button.bounds, to: nil))
+        // With two screens, each one shows the icon. Open on the screen that was clicked.
+        let mouse = NSEvent.mouseLocation
+        let clicked = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+        if let clicked, !clicked.frame.intersects(icon) {
+            icon = NSRect(x: mouse.x, y: clicked.visibleFrame.maxY, width: 0, height: 0)
         }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(icon) || $0 == clicked }) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.open(below: icon, on: screen)
     }
 
     private var closedAt = Date.distantPast
 
-    private lazy var anchor: NSWindow = {
-        let w = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
-        w.isOpaque = false
-        w.backgroundColor = .clear
-        w.ignoresMouseEvents = true
-        w.level = .statusBar
-        w.isReleasedWhenClosed = false
-        w.contentView = NSView()
-        return w
-    }()
-
-    func popoverDidClose(_ notification: Notification) {
+    private func panelClosed() {
         closedAt = Date()
         model.panelCloses += 1
         model.mixer.setVisible(false)
-        anchor.orderOut(nil)
         model.restoreHotKey()   // in case the panel closed while a new shortcut was being recorded
     }
 
