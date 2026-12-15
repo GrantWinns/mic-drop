@@ -128,6 +128,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let wantsPanel = event?.type == .rightMouseUp
             || event?.modifierFlags.contains(.option) == true
             || event?.modifierFlags.contains(.control) == true
+        // A click on the icon while the panel is open (or just closed by this same click) only closes it.
+        if popover.isShown { popover.performClose(nil); return }
+        if Date().timeIntervalSince(closedAt) < 0.4 { return }
         if wantsPanel { togglePanel() } else { model.mic.toggle() }
     }
 
@@ -139,10 +142,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+            // Pull the panel up so it touches the menu bar.
+            if let win = popover.contentViewController?.view.window, let bar = button.window {
+                var f = win.frame
+                let gap = bar.frame.minY - f.maxY
+                if gap > 0 {
+                    f.origin.y += gap + 3
+                    win.setFrame(f, display: true)
+                }
+            }
         }
     }
 
+    private var closedAt = Date.distantPast
+
     func popoverDidClose(_ notification: Notification) {
+        closedAt = Date()
         model.mixer.setVisible(false)
         model.restoreHotKey()   // in case the panel closed while a new shortcut was being recorded
     }
