@@ -31,19 +31,22 @@ final class Cues {
                     + 0.10 * sin(2 * .pi * 4.02 * f * t) * exp(-t / 0.015))
             }
         case .thud:
-            // Two low drum-like beats. Each beat starts a little high and drops fast, like a soft kick.
-            // Overtones are added so small laptop speakers can still play it.
-            let notes = muted ? [130.81, 98.00] : [98.00, 130.81]          // C3-G2 down, G2-C3 up
-            return render(notes: notes, gap: 0.17, length: 0.42, level: 0.50) { f, t in
-                let env = (1 - exp(-t / 0.002)) * exp(-t / 0.10)
-                // Phase of a tone whose pitch falls from 1.8 f to f in about 20 ms.
-                let phase = 2 * .pi * f * (t + 0.8 * 0.02 * (1 - exp(-t / 0.02)))
-                return env * (sin(phase) + 0.40 * sin(2 * phase) + 0.18 * sin(3 * phase) * exp(-t / 0.04))
+            // A soft, felt-covered low knock, twice and close together. The first is lighter, the second lands.
+            // Short body, almost no pitch drop, and a quiet wooden overtone instead of a drum sweep.
+            let notes = muted ? [164.81, 110.00] : [110.00, 164.81]        // E3-A2 down, A2-E3 up
+            return render(notes: notes, gap: 0.095, length: 0.20, level: 0.46, accents: [0.62, 1.0]) { f, t in
+                let attack = t < 0.003 ? 0.5 - 0.5 * cos(.pi * t / 0.003) : 1      // rounded, so no click
+                let phase = 2 * .pi * f * (t + 0.12 * 0.008 * (1 - exp(-t / 0.008)))
+                let body = sin(phase) * exp(-t / 0.045)
+                let warmth = 0.34 * sin(2 * phase) * exp(-t / 0.028)               // heard on small speakers
+                let wood = 0.10 * sin(2 * .pi * 3.93 * f * t) * exp(-t / 0.010)
+                return tanh(1.25 * attack * (body + warmth + wood)) / 1.25
             }
         }
     }
 
     private static func render(notes: [Double], gap: Double, length: Double, level: Double,
+                               accents: [Double] = [1, 1],
                                voice: (_ frequency: Double, _ time: Double) -> Double) -> NSSound? {
         let rate = 44_100.0
         let count = Int(rate * (length + gap * Double(notes.count - 1)))
@@ -51,7 +54,7 @@ final class Cues {
         for (n, f) in notes.enumerated() {
             let offset = Int(rate * gap * Double(n))
             for i in 0..<Int(rate * length) where offset + i < count {
-                samples[offset + i] += voice(f, Double(i) / rate)
+                samples[offset + i] += accents[n % accents.count] * voice(f, Double(i) / rate)
             }
         }
         // Fade the last few milliseconds to zero, so the end has no click.

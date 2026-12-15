@@ -15,6 +15,13 @@ final class AppModel: ObservableObject {
     @Published var shakeReminder: Bool = UserDefaults.standard.object(forKey: "shakeReminder") as? Bool ?? true {
         didSet { UserDefaults.standard.set(shakeReminder, forKey: "shakeReminder") }
     }
+    /// Apps that can use the mic while muted (bundle IDs, in the order the user added them).
+    @Published var allowedApps: [String] = (UserDefaults.standard.stringArray(forKey: "allowedApps") ?? []) {
+        didSet {
+            UserDefaults.standard.set(allowedApps, forKey: "allowedApps")
+            mic.allowedApps = Set(allowedApps)
+        }
+    }
     let cues = Cues()
     /// Which sound plays on mute and unmute. Picking one in Settings plays it once as a preview.
     @Published var soundStyle: SoundStyle = SoundStyle(rawValue: UserDefaults.standard.string(forKey: "soundStyle") ?? "") ?? .chime {
@@ -36,6 +43,7 @@ final class AppModel: ObservableObject {
     private static let allowedModifiers = UInt32(cmdKey | shiftKey | optionKey | controlKey)
 
     init() {
+        mic.allowedApps = Set(allowedApps)
 
         // Stored values are checked before use. Bad values fall back to the default shortcut.
         if let code = defaults.object(forKey: "hotKeyCode") as? Int,
@@ -96,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let popover = NSPopover()
     private var watch: Any?
     private var shakeWatch: Any?
+    private var bypassWatch: Any?
     private var signals: [DispatchSourceSignal] = []
 
     static func main() {
@@ -123,6 +132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         watch = model.mic.$muted.receive(on: DispatchQueue.main).sink { [weak self] in self?.draw(muted: $0) }
         draw(muted: model.mic.muted)
+        bypassWatch = model.mic.$bypassing.dropFirst().removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self else { return }
+            self.draw(muted: self.model.mic.muted)
+        }
         shakeWatch = model.$shakeReminder.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in
             guard let self else { return }
             self.setReminder(on && self.model.mic.muted)
@@ -243,8 +256,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let height = max(18, min(24, bar - 6))
         if muted {
             button.imageScaling = .scaleNone
-            button.image = AppDelegate.mutedImage(height: height)
-            button.toolTip = "Mic is muted (\(model.hotKeyLabel))"
+            let open = model.mic.bypassing
+            button.image = AppDelegate.pill(height: height, open: open)
+            button.toolTip = open ? "Muted, but an allowed app is listening" : "Mic is muted (\(model.hotKeyLabel))"
         } else {
             let image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Mic is live")
             image?.isTemplate = true
@@ -253,16 +267,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    private static func mutedImage(height: CGFloat) -> NSImage {
+    /// Red with a slash: muted. Blue with a plain mic: muted, but an allowed app is listening right now.
+    private static func pill(height: CGFloat, open: Bool) -> NSImage {
         // The canvas is 2 points taller than the pill, with the space on top. Centered in the menu bar,
         // that puts the pill 1 point lower, on the same line as the macOS indicator.
         let image = NSImage(size: NSSize(width: (height * 1.5).rounded(), height: height + 2), flipped: false) { canvas in
             let rect = NSRect(x: 0, y: 0, width: canvas.width, height: height)
-            NSColor(srgbRed: 1, green: 0.12, blue: 0.12, alpha: 1).setFill()
+            (open ? NSColor(srgbRed: 0.04, green: 0.48, blue: 1, alpha: 1) : NSColor(srgbRed: 1, green: 0.12, blue: 0.12, alpha: 1)).setFill()
             NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
             let config = NSImage.SymbolConfiguration(pointSize: (height * 0.58).rounded(), weight: .bold)
                 .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
-            if let symbol = NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: nil)?
+            if let symbol = NSImage(systemSymbolName: open ? "mic.fill" : "mic.slash.fill", accessibilityDescription: nil)?
                 .withSymbolConfiguration(config) {
                 let s = symbol.size
                 symbol.draw(in: NSRect(x: (rect.width - s.width) / 2, y: (rect.height - s.height) / 2, width: s.width, height: s.height))
@@ -270,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return true
         }
         image.isTemplate = false
-        image.accessibilityDescription = "Mic is muted"
+        image.accessibilityDescription = open ? "Muted, allowed app listening" : "Mic is muted"
         return image
     }
 }

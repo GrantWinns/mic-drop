@@ -3,7 +3,16 @@ import CoreAudio
 
 /// Mutes and unmutes the Mac's input device. It never opens or records the microphone.
 final class MicController: ObservableObject {
-    @Published private(set) var muted = false
+    /// What the user asked for. While an allowed app is let through, this stays true.
+    @Published private(set) var muted = false { didSet { if muted != oldValue { updateWatch() } } }
+    /// True while the mic is open for an allowed app only (see `allowedApps`).
+    @Published private(set) var bypassing = false
+
+    /// Bundle IDs of apps that can use the mic while muted, for example a dictation app.
+    /// macOS can only mute the mic for everyone or for no one. So an allowed app is let through only
+    /// when no other app has the mic open. During a call the mic stays muted for all apps.
+    var allowedApps: Set<String> = [] { didSet { if allowedApps != oldValue { updateWatch() } } }
+    private let users = MicUsers()
 
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var touched: Set<AudioObjectID> = []          // devices this app muted
@@ -17,6 +26,7 @@ final class MicController: ObservableObject {
         deviceListener = CA.listen(CA.system, CA.addr(kAudioHardwarePropertyDefaultInputDevice)) { [weak self] in
             self?.inputDeviceChanged()
         }
+        users.onChange = { [weak self] in self?.evaluateBypass() }
         attach()
         muted = read(device)
         if muted { touched.insert(device); persist() }   // red always means "Mic Drop will unmute this"
@@ -25,6 +35,7 @@ final class MicController: ObservableObject {
     func toggle() { setMuted(!muted) }
 
     func setMuted(_ on: Bool) {
+        bypassing = false
         if on {
             apply(device, mute: true)
             // Trust the device, not the request. Some virtual and USB mics cannot be muted at all.
@@ -88,29 +99,38 @@ final class MicController: ObservableObject {
         CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
     }
 
-    /// True when another app has the microphone open, for example a call.
-    /// It reads an "is running" flag from macOS. It does not open the mic or read any audio.
-    /// Always-on system listeners (Siri, dictation) do not count.
-    func inUseByAnotherApp() -> Bool {
-        let me = getpid()
-        let ignored = ["com.apple.corespeech", "com.apple.assistant", "com.apple.siri", "com.apple.speech"]
-        for obj in CA.objects(CA.system, CA.addr(kAudioHardwarePropertyProcessObjectList)) {
-            guard let pid = CA.get(obj, CA.addr(kAudioProcessPropertyPID), default: pid_t(0)), pid != me,
-                  (CA.get(obj, CA.addr(kAudioProcessPropertyIsRunningInput), default: UInt32(0)) ?? 0) != 0 else { continue }
-            let bundle = (CA.string(obj, CA.addr(kAudioProcessPropertyBundleID)) ?? "").lowercased()
-            if ignored.contains(where: { bundle.hasPrefix($0) }) { continue }
-            return true
+    /// True when another app has the mic open and cannot hear anything, for example a call while muted.
+    func inUseByAnotherApp() -> Bool { !bypassing && !MicUsers.active().isEmpty }
+
+    // MARK: - Allowed apps
+
+    /// Watch the mic users only when it matters: muted, with at least one allowed app.
+    private func updateWatch() {
+        if muted && !allowedApps.isEmpty { users.start() } else { users.stop() }
+        evaluateBypass()
+    }
+
+    private func evaluateBypass() {
+        let active = muted && !allowedApps.isEmpty ? MicUsers.active() : []
+        let pass = !active.isEmpty && active.isSubset(of: allowedApps)
+        if pass, !bypassing {
+            bypassing = true
+            apply(device, mute: false)
+        } else if !pass, bypassing {
+            if muted { apply(device, mute: true) }
+            bypassing = false
         }
-        return false
     }
 
     // MARK: - Private
 
     private func inputDeviceChanged() {
         attach()
+        bypassing = false
         if muted { apply(device, mute: true) }   // a new mic (AirPods, headset) must be muted too
         muted = read(device)
         if muted { touched.insert(device) } else { touched.remove(device) }
+        evaluateBypass()
         persist()
     }
 
@@ -122,7 +142,7 @@ final class MicController: ObservableObject {
         // Keep the icon correct if another app or System Settings changes the mute.
         for a in [muteAddr, volumeAddr(0)] where CA.has(device, a) {
             muteListeners.append(CA.listen(device, a) { [weak self] in
-                guard let self else { return }
+                guard let self, !self.bypassing else { return }
                 let now = self.read(self.device)
                 if now != self.muted {
                     self.muted = now

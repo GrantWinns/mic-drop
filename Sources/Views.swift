@@ -23,7 +23,7 @@ struct PanelView: View {
         Button { mic.toggle() } label: {
             HStack(spacing: 10) {
                 Image(systemName: mic.muted ? "mic.slash.fill" : "mic.fill").font(.system(size: 18, weight: .semibold))
-                Text(mic.muted ? "Mic is muted" : "Mic is live").font(.system(size: 15, weight: .semibold))
+                Text(mic.bypassing ? "Allowed app listening" : mic.muted ? "Mic is muted" : "Mic is live").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 Text(model.hotKeyLabel).font(.system(size: 12, weight: .medium)).opacity(0.8)
             }
@@ -141,6 +141,8 @@ struct SettingsView: View {
             Divider().padding(.leading, 30)
             SettingsToggle(symbol: "iphone.radiowaves.left.and.right", title: "Shake icon when muted on a call", isOn: $model.shakeReminder)
         }
+
+        AllowedAppsView(model: model)
 
         VStack(alignment: .leading, spacing: 3) {
             Text("Left-click the icon to mute. Right-click it to open this panel.")
@@ -264,5 +266,68 @@ struct MenuRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+    }
+}
+
+/// Settings card: the apps that can use the mic while muted.
+struct AllowedAppsView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        SettingsGroup(title: "Allowed while muted") {
+            ForEach(model.allowedApps, id: \.self) { id in
+                let app = InstalledApp(id: id)
+                HStack(spacing: 8) {
+                    Group {
+                        if let icon = app.icon { Image(nsImage: icon).resizable() } else { Image(systemName: "app") }
+                    }
+                    .frame(width: 18, height: 18).frame(width: 22)
+                    Text(app.name).font(.system(size: 13)).lineLimit(1)
+                    Spacer()
+                    Button { model.allowedApps.removeAll { $0 == id } } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain).help("Remove")
+                }
+            }
+            Menu {
+                ForEach(InstalledApp.running(excluding: model.allowedApps)) { app in
+                    Button(app.name) { model.allowedApps.append(app.id) }
+                }
+            } label: {
+                Label("Add a running app", systemImage: "plus").font(.system(size: 12))
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+            Text("For dictation apps. If a call or any other app is using the mic too, the mic stays muted for all of them.")
+                .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct InstalledApp: Identifiable {
+    let id: String
+    let name: String
+    let icon: NSImage?
+
+    init(id: String) {
+        self.id = id
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            icon = NSWorkspace.shared.icon(forFile: url.path)
+        } else {
+            name = id
+            icon = nil
+        }
+    }
+
+    /// Apps that are open now, without helpers that live inside another app.
+    static func running(excluding: [String]) -> [InstalledApp] {
+        let ids = NSWorkspace.shared.runningApplications.compactMap { app -> String? in
+            guard app.activationPolicy != .prohibited, let id = app.bundleIdentifier, let path = app.bundleURL?.path,
+                  path.hasSuffix(".app"), path.components(separatedBy: ".app/").count == 1,
+                  !path.hasPrefix("/System/Library/"), id != Bundle.main.bundleIdentifier, !excluding.contains(id) else { return nil }
+            return id
+        }
+        return Set(ids).map(InstalledApp.init(id:)).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 }

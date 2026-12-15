@@ -12,7 +12,7 @@ A small Mac menu bar app. It does two things:
 | Left-click the menu bar icon | Mute or unmute the mic |
 | Press **Control + Shift + D** | Mute or unmute the mic, from any app |
 | Right-click the icon (or Option-click, or Control-click) | Open the panel with the app volume sliders |
-| Panel › **Settings** | Change the shortcut, start at login, sound, shake reminder |
+| Panel › **Settings** | Change the shortcut, start at login, sound, shake reminder, apps allowed while muted |
 
 ### Mute
 
@@ -20,6 +20,14 @@ Mic Drop mutes the **default input device** of the Mac, the one in System Settin
 
 - A short sound plays on mute and unmute. Choose **Chime** or **Thud** in Settings, or turn it off.
 - If you are muted and another app is using the mic, the red icon shakes every few seconds. This reminds you that the call cannot hear you. Mic Drop does not know if you are speaking. It only knows that an app has the mic open.
+
+### Apps allowed while muted
+
+You can let a dictation app use the mic while you are muted. Add it in **Settings › Allowed while muted** (the app must be open to show in the list).
+
+- When an allowed app opens the mic, Mic Drop unmutes the mic for that moment and the icon turns **blue**. When the app closes the mic, Mic Drop mutes it again and the icon turns red.
+- This works only when no other app is using the mic. macOS can mute a microphone for all apps or for none, so Mic Drop cannot let one app hear you and keep a call silent. **During a call, the mic stays muted for every app**, also for the allowed ones.
+- An app that keeps the mic open all the time also keeps the mic unmuted. Add only apps that open the mic when you press a key.
 
 ### App volumes
 
