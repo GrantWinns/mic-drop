@@ -106,18 +106,66 @@ struct SettingsView: View {
     let back: () -> Void
 
     var body: some View {
-        HStack {
-            Button { back() } label: { Label("Back", systemImage: "chevron.left") }.buttonStyle(.link)
-            Spacer()
+        ZStack {
             Text("Settings").font(.system(size: 13, weight: .semibold))
-            Spacer()
-            Color.clear.frame(width: 44, height: 1)
+            HStack {
+                Button { back() } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Back")
+                Spacer()
+            }
         }
-        ShortcutRecorder(model: model)
-        Toggle("Start at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
-        Toggle("Play a sound on mute and unmute", isOn: $model.playSound)
-        Text("Left-click the menu bar icon to mute. Right-click it to open this panel.")
-            .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+
+        SettingsGroup(title: "Shortcut") {
+            ShortcutRecorder(model: model)
+        }
+        SettingsGroup(title: "General") {
+            SettingsToggle(symbol: "power", title: "Start at login",
+                           isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+            Divider().padding(.leading, 30)
+            SettingsToggle(symbol: "speaker.wave.2.fill", title: "Sound on mute and unmute", isOn: $model.playSound)
+        }
+
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Left-click the icon to mute. Right-click it to open this panel.")
+            Text("Mic Drop \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+        }
+        .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 4)
+    }
+}
+
+/// A titled card that holds a few settings rows.
+struct SettingsGroup<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)
+                .padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 8) { content }
+                .padding(.horizontal, 10).padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+        }
+    }
+}
+
+struct SettingsToggle: View {
+    let symbol: String
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 12)).foregroundColor(.secondary).frame(width: 22)
+            Text(title).font(.system(size: 13))
+            Spacer()
+            Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
+        }
     }
 }
 
@@ -129,15 +177,23 @@ struct ShortcutRecorder: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Mute shortcut")
+            HStack(spacing: 8) {
+                Image(systemName: "keyboard").font(.system(size: 12)).foregroundColor(.secondary).frame(width: 22)
+                Text("Mute and unmute").font(.system(size: 13))
                 Spacer()
-                Button(recording ? "Press new keys…" : model.hotKeyLabel) { recording ? stop(restore: true) : start() }
+                Button { recording ? stop(restore: true) : start() } label: {
+                    Text(recording ? "Press new keys…" : model.hotKeyLabel)
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(recording ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.1)))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(recording ? Color.accentColor : Color.primary.opacity(0.15)))
+                }
+                .buttonStyle(.plain).help("Click, then press the new shortcut")
             }
             if let message {
-                Text(message).font(.system(size: 11)).foregroundColor(.red)
+                Text(message).font(.system(size: 11)).foregroundColor(.red).padding(.leading, 30)
             } else if recording {
-                Text("Esc cancels.").font(.system(size: 11)).foregroundColor(.secondary)
+                Text("Esc cancels.").font(.system(size: 11)).foregroundColor(.secondary).padding(.leading, 30)
             }
         }
         .onDisappear { if recording { stop(restore: true) } }
