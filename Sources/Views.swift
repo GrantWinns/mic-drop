@@ -59,12 +59,10 @@ struct PanelView: View {
         }
 
         Divider()
-        HStack {
-            Button("Settings…") { showSettings = true }
-            Spacer()
-            Button("Quit Mic Drop") { NSApp.terminate(nil) }
+        VStack(spacing: 0) {
+            MenuRow(symbol: "gearshape.fill", title: "Settings") { showSettings = true }
+            MenuRow(symbol: "power", title: "Quit Mic Drop") { NSApp.terminate(nil) }
         }
-        .buttonStyle(.link).font(.system(size: 12))
     }
 }
 
@@ -172,5 +170,29 @@ struct ShortcutRecorder: View {
         }
         stop(restore: false)
         message = model.setHotKey(code: code, modifiers: mods) ? nil : "That shortcut is taken."
+    }
+}
+
+/// A full-width row at the bottom of the panel, like a menu item: icon, title, hover highlight.
+struct MenuRow: View {
+    let symbol: String
+    let title: String
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).frame(width: 18)
+                Text(title)
+                Spacer()
+            }
+            .font(.system(size: 13))
+            .padding(.vertical, 5).padding(.horizontal, 6)
+            .background(RoundedRectangle(cornerRadius: 5).fill(hover ? Color.primary.opacity(0.1) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
