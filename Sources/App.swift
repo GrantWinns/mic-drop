@@ -1,3 +1,4 @@
+import QuartzCore
 import AppKit
 import Carbon.HIToolbox
 import ServiceManagement
@@ -162,8 +163,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         model.restoreHotKey()   // in case the panel closed while a new shortcut was being recorded
     }
 
+    private var reminder: Timer?
+
+    /// While the mic is muted and another app is using it (a call), shake the red icon every few seconds.
+    private func setReminder(_ on: Bool) {
+        reminder?.invalidate()
+        reminder = nil
+        guard on else { return }
+        reminder = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            guard let self, self.model.mic.muted, self.model.mic.inUseByAnotherApp() else { return }
+            self.shake()
+        }
+        reminder?.tolerance = 0.5
+    }
+
+    private func shake() {
+        guard let button = item.button else { return }
+        button.wantsLayer = true
+        let a = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        a.values = [0, -4, 4, -4, 4, -3, 3, -1, 0]
+        a.duration = 0.55
+        button.layer?.add(a, forKey: "shake")
+    }
+
     private func draw(muted: Bool) {
         guard let button = item.button else { return }
+        setReminder(muted)
         if muted {
             button.image = AppDelegate.mutedImage
             button.toolTip = "Mic is muted (\(model.hotKeyLabel))"

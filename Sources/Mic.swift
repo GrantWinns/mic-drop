@@ -39,6 +39,22 @@ final class MicController: ObservableObject {
         touched.removeAll()
     }
 
+    /// True when another app has the microphone open, for example a call.
+    /// It reads an "is running" flag from macOS. It does not open the mic or read any audio.
+    /// Always-on system listeners (Siri, dictation) do not count.
+    func inUseByAnotherApp() -> Bool {
+        let me = getpid()
+        let ignored = ["com.apple.corespeech", "com.apple.assistant", "com.apple.siri", "com.apple.speech"]
+        for obj in CA.objects(CA.system, CA.addr(kAudioHardwarePropertyProcessObjectList)) {
+            guard let pid = CA.get(obj, CA.addr(kAudioProcessPropertyPID), default: pid_t(0)), pid != me,
+                  (CA.get(obj, CA.addr(kAudioProcessPropertyIsRunningInput), default: UInt32(0)) ?? 0) != 0 else { continue }
+            let bundle = (CA.string(obj, CA.addr(kAudioProcessPropertyBundleID)) ?? "").lowercased()
+            if ignored.contains(where: { bundle.hasPrefix($0) }) { continue }
+            return true
+        }
+        return false
+    }
+
     // MARK: - Private
 
     private func inputDeviceChanged() {
