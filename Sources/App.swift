@@ -206,7 +206,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         lastMuted = muted
         setReminder(muted)
         if muted {
-            button.image = AppDelegate.mutedImage
+            // Same size and shape as the orange macOS "mic in use" indicator: 36 x 24 on a 30-point menu bar.
+            let bar = button.window?.frame.height ?? 24
+            let height = max(18, min(24, bar - 6))
+            button.imageScaling = .scaleNone
+            button.image = AppDelegate.mutedImage(height: height)
             button.toolTip = "Mic is muted (\(model.hotKeyLabel))"
         } else {
             let image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Mic is live")
@@ -216,12 +220,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    private static let mutedImage: NSImage = {
-        let image = NSImage(size: NSSize(width: 42, height: 22), flipped: false) { rect in
+    private static func mutedImage(height: CGFloat) -> NSImage {
+        let image = NSImage(size: NSSize(width: (height * 1.5).rounded(), height: height), flipped: false) { rect in
             NSColor(srgbRed: 1, green: 0.12, blue: 0.12, alpha: 1).setFill()
-            let pill = rect.insetBy(dx: 0.5, dy: 0.5)   // a full capsule, as tall as the menu bar allows
-            NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
-            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .bold)
+            NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+            let config = NSImage.SymbolConfiguration(pointSize: (height * 0.58).rounded(), weight: .bold)
                 .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
             if let symbol = NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: nil)?
                 .withSymbolConfiguration(config) {
@@ -233,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         image.isTemplate = false
         image.accessibilityDescription = "Mic is muted"
         return image
-    }()
+    }
 }
 
 /// A second copy of this program that only waits for the main app to end.
