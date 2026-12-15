@@ -93,23 +93,21 @@ final class AppTap {
                                _ st: State) {
         let size = MemoryLayout<Float32>.size
 
-        // Find the first two input channels (left, right), in any buffer layout.
+        // The tap is the last input stream. Any streams before it are the output device's own inputs
+        // (a headset mic, for example). They are never read.
         var src: (UnsafePointer<Float32>?, UnsafePointer<Float32>?) = (nil, nil)
         var srcStride = (1, 1)
         var srcFrames = (0, 0)
         var channel = 0
-        for buffer in input {
+        if input.count > 0 {
+            let buffer = input[input.count - 1]
             let n = Int(buffer.mNumberChannels)
-            guard n > 0 else { continue }
-            if channel < 2, let data = buffer.mData {
+            if n > 0, let data = buffer.mData {
                 let base = UnsafePointer(data.assumingMemoryBound(to: Float32.self))
                 let frames = Int(buffer.mDataByteSize) / size / n
-                for k in 0..<n where channel + k < 2 {
-                    if channel + k == 0 { src.0 = base + k; srcStride.0 = n; srcFrames.0 = frames }
-                    else { src.1 = base + k; srcStride.1 = n; srcFrames.1 = frames }
-                }
+                src.0 = base; srcStride.0 = n; srcFrames.0 = frames
+                if n > 1 { src.1 = base + 1; srcStride.1 = n; srcFrames.1 = frames }
             }
-            channel += n
         }
         if src.1 == nil { src.1 = src.0; srcStride.1 = srcStride.0; srcFrames.1 = srcFrames.0 }   // mono source
 
@@ -119,7 +117,8 @@ final class AppTap {
 
         // Stereo goes to the first two output channels. All other channels get silence.
         channel = 0
-        for buffer in output {
+        for b in 0..<output.count {
+            let buffer = output[b]
             let n = Int(buffer.mNumberChannels)
             guard n > 0 else { continue }
             guard let data = buffer.mData else { channel += n; continue }

@@ -11,26 +11,37 @@ A small Mac menu bar app. It does two things:
 | --- | --- |
 | Left-click the menu bar icon | Mute or unmute the mic |
 | Press **Control + Shift + D** | Mute or unmute the mic, from any app |
-| Right-click the icon (or Option-click) | Open the panel with the app volume sliders |
-| Panel › **Settings…** | Change the shortcut, start at login, mic behavior at quit |
+| Right-click the icon (or Option-click, or Control-click) | Open the panel with the app volume sliders |
+| Panel › **Settings** | Change the shortcut, start at login, sound, shake reminder |
 
-The mute works for all apps at the same time (Zoom, Meet, FaceTime and so on), because it mutes the input device of the Mac. Your call stays connected.
+### Mute
 
-In the panel, each app that plays audio has a slider from 0% to 150% and a mute button. **Reset all** puts all apps back to 100%.
+Mic Drop mutes the **default input device** of the Mac, the one in System Settings › Sound › Input. Every app that uses this device hears silence, and your call stays connected. If you change the default input while muted, the new one is muted too.
 
-When Mic Drop quits, all app volumes go back to normal and the mic is always unmuted. A small helper does the same if Mic Drop crashes or is force-quit.
+- A short sound plays on mute and unmute. Choose **Chime** or **Thud** in Settings, or turn it off.
+- If you are muted and another app is using the mic, the red icon shakes every few seconds. This reminds you that the call cannot hear you. Mic Drop does not know if you are speaking. It only knows that an app has the mic open.
+
+### App volumes
+
+Each app that plays audio has a slider from 0% to 150% and a mute button. The slider stops for a moment at 100%, so the normal volume is easy to find. **Reset all** puts all apps back to 100%.
+
+### When Mic Drop stops
+
+When Mic Drop quits, all app volumes go back to normal and the mic is always unmuted. A small process named **Mic Drop Helper** turns the mic back on if Mic Drop crashes or is force-quit. If the Mac loses power while you are muted, Mic Drop unmutes the mic the next time it starts.
 
 ## Install
 
-1. Download `MicDrop-<version>.zip` from Releases and open it.
-2. Move **Mic Drop** to your Applications folder.
-3. The first time, right-click the app and choose **Open**, then **Open** again. This step is necessary because the app is not signed with a paid Apple Developer ID.
+1. Download `MicDrop-<version>.zip` from [Releases](../../releases) and open it.
+2. Move **Mic Drop** to your Applications folder and open it. macOS blocks it the first time, because the app is not signed with a paid Apple Developer ID.
+3. Open **System Settings › Privacy & Security**, scroll down, and click **Open Anyway** next to Mic Drop.
 
-Or build it yourself (Xcode command line tools are necessary):
+Or build it yourself. Xcode or its command line tools are necessary:
 
 ```bash
 ./build.sh
 ```
+
+If you build it often, run `Tools/make-signing-cert.sh` one time first. It makes a signing certificate that stays on your Mac, so macOS keeps the audio permission after each build.
 
 ## The one permission
 
@@ -38,7 +49,7 @@ The first time you move an app's slider, macOS asks for **System Audio Recording
 
 - Mic Drop does not record, save or send any audio.
 - Mic Drop does not use the network.
-- Mic Drop does not listen to the microphone. It only sets the mute switch.
+- Mic Drop does not listen to the microphone. It sets the mute switch, and it reads a flag that says if another app is using the mic.
 - The shortcut does not need the Accessibility permission, and Mic Drop cannot see your other keystrokes.
 
 If an app goes silent after you move its slider, the permission is off. Turn it on in **System Settings › Privacy & Security › Screen & System Audio Recording**, or click **Reset all**.
@@ -46,8 +57,10 @@ If an app goes silent after you move its slider, the permission is off. Turn it 
 ## Limits
 
 - macOS 14.2 or later.
-- The app is ad-hoc signed. After each update, macOS can ask for the permission again.
+- If a call app uses a different microphone from the default input of the Mac, Mic Drop does not mute it. Choose the same microphone in both places.
+- Some virtual microphones cannot be muted. Mic Drop beeps and the icon does not turn red.
 - An app whose volume you changed plays on the default output device of the Mac.
+- App volumes with a headset or display that has its own microphone are not tested yet.
 - An app at 100% is not touched, so it uses no CPU.
 
 ## License

@@ -3,7 +3,7 @@
 #   ./build.sh               build + install locally
 #   ./build.sh --no-install  build only (used by package.sh)
 set -euo pipefail
-export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+[[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app ]] && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 cd "${0:A:h}"
 
 VERSION=$(cat VERSION)

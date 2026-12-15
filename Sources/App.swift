@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var item: NSStatusItem!
     private let popover = NSPopover()
     private var watch: Any?
+    private var shakeWatch: Any?
     private var signals: [DispatchSourceSignal] = []
 
     static func main() {
@@ -110,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MicController.unmuteStored()   // a mic left muted by a crash or power loss comes back on at launch
         model = AppModel()
         Watchdog.start()
 
@@ -121,6 +123,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         watch = model.mic.$muted.receive(on: DispatchQueue.main).sink { [weak self] in self?.draw(muted: $0) }
         draw(muted: model.mic.muted)
+        shakeWatch = model.$shakeReminder.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in
+            guard let self else { return }
+            self.setReminder(on && self.model.mic.muted)
+        }
 
         popover.behavior = .transient
         popover.delegate = self
@@ -159,7 +165,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         } else if let button = item.button {
             model.mixer.setVisible(true)
             NSApp.activate(ignoringOtherApps: true)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            // The panel hangs from an invisible window placed over the icon, not from the icon itself.
+            // The icon changes width on mute, and a panel tied to it would slide sideways.
+            if let host = button.window, let view = anchor.contentView {
+                anchor.setFrame(host.convertToScreen(button.convert(button.bounds, to: nil)), display: false)
+                anchor.orderFront(nil)
+                popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+            } else {
+                popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            }
             popover.contentViewController?.view.window?.makeKey()
             // Pull the panel up so it touches the menu bar.
             if let win = popover.contentViewController?.view.window, let bar = button.window {
@@ -175,9 +189,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private var closedAt = Date.distantPast
 
+    private lazy var anchor: NSWindow = {
+        let w = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.ignoresMouseEvents = true
+        w.level = .statusBar
+        w.isReleasedWhenClosed = false
+        w.contentView = NSView()
+        return w
+    }()
+
     func popoverDidClose(_ notification: Notification) {
         closedAt = Date()
         model.mixer.setVisible(false)
+        anchor.orderOut(nil)
         model.restoreHotKey()   // in case the panel closed while a new shortcut was being recorded
     }
 
@@ -211,12 +237,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = item.button else { return }
         if let last = lastMuted, last != muted, model.playSound, !quitting { model.cues.play(muted: muted, style: model.soundStyle) }
         lastMuted = muted
-        setReminder(muted)
+        setReminder(muted && model.shakeReminder)
         // Same size and shape as the orange macOS "mic in use" indicator: 36 x 24 on a 30-point menu bar.
         let bar = button.window?.frame.height ?? 24
         let height = max(18, min(24, bar - 6))
-        // One fixed width for both states. The icon, the open panel and the icons next to it stay still on mute.
-        item.length = (height * 1.5).rounded() + 8
         if muted {
             button.imageScaling = .scaleNone
             button.image = AppDelegate.mutedImage(height: height)

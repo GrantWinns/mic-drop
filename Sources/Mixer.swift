@@ -69,6 +69,10 @@ final class Mixer: ObservableObject {
     func setVolume(_ id: String, _ value: Float, fromSlider: Bool = false) {
         guard value.isFinite else { return }
         var v = max(0, min(Mixer.maxGain, value))
+        if !fromSlider {
+            caughtAt[id] = nil      // a button press cancels any pending slider move
+            lastRaw[id] = nil
+        }
         if fromSlider {
             lastRaw[id] = v
             let prev = volume(id)
@@ -127,6 +131,8 @@ final class Mixer: ObservableObject {
         taps.removeAll()
         volumes.removeAll()
         beforeMute.removeAll()
+        caughtAt.removeAll()
+        lastRaw.removeAll()
     }
 
     // MARK: - App list
@@ -188,7 +194,7 @@ final class Mixer: ObservableObject {
 
     private func startTap(_ id: String) {
         taps.removeValue(forKey: id)?.stop()
-        guard let g = groups[id], let gain = volumes[id] else { return }
+        guard let g = groups[id], let gain = volumes[id] else { volumes[id] = nil; return }
         guard let out = CA.get(CA.system, CA.addr(kAudioHardwarePropertyDefaultOutputDevice), default: AudioObjectID(kAudioObjectUnknown)),
               out != kAudioObjectUnknown,
               let uid = CA.string(out, CA.addr(kAudioDevicePropertyDeviceUID)) else {

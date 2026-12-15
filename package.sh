@@ -5,5 +5,5 @@ cd "${0:A:h}"
 ./build.sh --no-install
 VERSION=$(cat VERSION)
 rm -rf dist && mkdir -p dist
-ditto -c -k --keepParent "build/Mic Drop.app" "dist/MicDrop-$VERSION.zip"
+ditto -c -k --norsrc --noextattr --keepParent "build/Mic Drop.app" "dist/MicDrop-$VERSION.zip"
 echo "Package: dist/MicDrop-$VERSION.zip ($(du -h "dist/MicDrop-$VERSION.zip" | cut -f1))"

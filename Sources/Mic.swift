@@ -1,5 +1,5 @@
+import AppKit
 import CoreAudio
-import Foundation
 
 /// Mutes and unmutes the Mac's input device. It never opens or records the microphone.
 final class MicController: ObservableObject {
@@ -19,6 +19,7 @@ final class MicController: ObservableObject {
         }
         attach()
         muted = read(device)
+        if muted { touched.insert(device); persist() }   // red always means "Mic Drop will unmute this"
     }
 
     func toggle() { setMuted(!muted) }
@@ -26,11 +27,17 @@ final class MicController: ObservableObject {
     func setMuted(_ on: Bool) {
         if on {
             apply(device, mute: true)
+            // Trust the device, not the request. Some virtual and USB mics cannot be muted at all.
+            muted = read(device)
+            if !muted {
+                touched.remove(device)
+                NSSound.beep()
+            }
         } else {
             for d in touched.union([device]) { apply(d, mute: false) }
             touched.removeAll()
+            muted = false
         }
-        muted = on
         persist()
     }
 
@@ -102,7 +109,8 @@ final class MicController: ObservableObject {
     private func inputDeviceChanged() {
         attach()
         if muted { apply(device, mute: true) }   // a new mic (AirPods, headset) must be muted too
-        else { muted = read(device) }
+        muted = read(device)
+        if muted { touched.insert(device) } else { touched.remove(device) }
         persist()
     }
 
@@ -136,7 +144,7 @@ final class MicController: ObservableObject {
 
     private func read(_ d: AudioObjectID) -> Bool {
         guard d != kAudioObjectUnknown else { return false }
-        if CA.has(d, muteAddr), let v = CA.get(d, muteAddr, default: UInt32(0)) { return v != 0 }
+        if CA.has(d, muteAddr), CA.settable(d, muteAddr), let v = CA.get(d, muteAddr, default: UInt32(0)) { return v != 0 }
         if let e = volumeElements(d).first, let v = CA.get(d, volumeAddr(e), default: Float32(1)) { return v == 0 }
         return false
     }
@@ -155,8 +163,11 @@ final class MicController: ObservableObject {
             if let v = CA.get(d, volumeAddr(first), default: Float32(1)), v > 0 { savedVolume[d] = v }
             for e in elements { CA.set(d, volumeAddr(e), Float32(0)) }
         } else {
-            let v = savedVolume.removeValue(forKey: d) ?? 0.75
-            for e in elements { CA.set(d, volumeAddr(e), v) }
+            // Only change the input volume if this app set it to zero. Never touch a mic that was not muted.
+            let current = CA.get(d, volumeAddr(first), default: Float32(1)) ?? 1
+            let saved = savedVolume.removeValue(forKey: d)
+            guard saved != nil || current == 0 else { return }
+            for e in elements { CA.set(d, volumeAddr(e), saved ?? 0.75) }
         }
     }
 }
