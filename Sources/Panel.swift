@@ -38,11 +38,14 @@ final class MenuPanel: NSPanel {
             host.view.trailingAnchor.constraint(equalTo: back.trailingAnchor),
             host.view.bottomAnchor.constraint(equalTo: back.bottomAnchor),
         ])
-        host.rootView = AnyView(content.onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] new in
+        let measured = content.onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] new in
             guard let self, new.height > 1, new != self.size else { return }
             self.size = new
-            if self.isVisible { self.place() }
-        })
+            // Not now: SwiftUI is in the middle of its layout. A resize here leaves the content at its old position.
+            DispatchQueue.main.async { if self.isVisible { self.place() } }
+        }
+        // Content hangs from the top edge, also in the moment before the panel has its new height.
+        host.rootView = AnyView(measured.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top))
     }
 
     override var canBecomeKey: Bool { true }      // the shortcut recorder needs the keyboard
@@ -75,6 +78,7 @@ final class MenuPanel: NSPanel {
     private func place() {
         let x = max(area.minX, min(top.x - size.width / 2, area.maxX - size.width))
         setFrame(NSRect(x: x.rounded(), y: top.y - size.height, width: size.width, height: size.height), display: true)
+        contentView?.layoutSubtreeIfNeeded()
         invalidateShadow()
     }
 
