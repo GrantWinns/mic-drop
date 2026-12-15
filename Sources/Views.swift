@@ -126,6 +126,8 @@ struct SettingsView: View {
                            isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
             Divider().padding(.leading, 30)
             SettingsToggle(symbol: "speaker.wave.2.fill", title: "Sound on mute and unmute", isOn: $model.playSound)
+            Divider().padding(.leading, 30)
+            SettingsToggle(symbol: "iphone.radiowaves.left.and.right", title: "Shake icon when muted on a call", isOn: $model.shakeReminder)
         }
 
         VStack(alignment: .leading, spacing: 3) {

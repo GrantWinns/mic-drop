@@ -12,6 +12,9 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var hotKeyLabel = ""
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Published var shakeReminder: Bool = UserDefaults.standard.object(forKey: "shakeReminder") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(shakeReminder, forKey: "shakeReminder") }
+    }
     @Published var playSound: Bool = UserDefaults.standard.object(forKey: "playSound") as? Bool ?? true {
         didSet { UserDefaults.standard.set(playSound, forKey: "playSound") }
     }
@@ -178,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         reminder = nil
         guard on else { return }
         reminder = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
-            guard let self, self.model.mic.muted, self.model.mic.inUseByAnotherApp() else { return }
+            guard let self, self.model.shakeReminder, self.model.mic.muted, self.model.mic.inUseByAnotherApp() else { return }
             self.shake()
         }
         reminder?.tolerance = 0.5
