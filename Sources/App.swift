@@ -247,7 +247,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 /// After a normal quit there is nothing left to do, and it just exits.
 enum Watchdog {
     static func start() {
-        guard let exe = Bundle.main.executableURL else { return }
+        guard let main = Bundle.main.executableURL else { return }
+        // The helper is the same program under a clear name, so Activity Monitor shows "Mic Drop Helper".
+        let named = main.deletingLastPathComponent().appendingPathComponent("Mic Drop Helper")
+        let exe = FileManager.default.isExecutableFile(atPath: named.path) ? named : main
         let p = Process()
         p.executableURL = exe
         p.arguments = ["--watchdog", "\(getpid())"]

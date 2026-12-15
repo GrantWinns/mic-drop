@@ -26,6 +26,8 @@ for arch in arm64 x86_64; do
     Sources/*.swift -o build/MicDrop-$arch
 done
 lipo -create build/MicDrop-arm64 build/MicDrop-x86_64 -output "$APP/Contents/MacOS/MicDrop"
+# The crash helper is the same program under a clear name (see Watchdog in Sources/App.swift).
+cp "$APP/Contents/MacOS/MicDrop" "$APP/Contents/MacOS/Mic Drop Helper"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
