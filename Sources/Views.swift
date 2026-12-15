@@ -127,6 +127,17 @@ struct SettingsView: View {
                            isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
             Divider().padding(.leading, 30)
             SettingsToggle(symbol: "speaker.wave.2.fill", title: "Sound on mute and unmute", isOn: $model.playSound)
+            if model.playSound {
+                HStack(spacing: 8) {
+                    Color.clear.frame(width: 22, height: 1)
+                    Text("Sound").font(.system(size: 13))
+                    Spacer()
+                    Picker("", selection: $model.soundStyle) {
+                        ForEach(SoundStyle.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
+                }
+            }
             Divider().padding(.leading, 30)
             SettingsToggle(symbol: "iphone.radiowaves.left.and.right", title: "Shake icon when muted on a call", isOn: $model.shakeReminder)
         }

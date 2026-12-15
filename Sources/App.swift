@@ -15,6 +15,14 @@ final class AppModel: ObservableObject {
     @Published var shakeReminder: Bool = UserDefaults.standard.object(forKey: "shakeReminder") as? Bool ?? true {
         didSet { UserDefaults.standard.set(shakeReminder, forKey: "shakeReminder") }
     }
+    let cues = Cues()
+    /// Which sound plays on mute and unmute. Picking one in Settings plays it once as a preview.
+    @Published var soundStyle: SoundStyle = SoundStyle(rawValue: UserDefaults.standard.string(forKey: "soundStyle") ?? "") ?? .chime {
+        didSet {
+            UserDefaults.standard.set(soundStyle.rawValue, forKey: "soundStyle")
+            if soundStyle != oldValue { cues.play(muted: false, style: soundStyle) }
+        }
+    }
     @Published var playSound: Bool = UserDefaults.standard.object(forKey: "playSound") as? Bool ?? true {
         didSet { UserDefaults.standard.set(playSound, forKey: "playSound") }
     }
@@ -196,13 +204,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.layer?.add(a, forKey: "shake")
     }
 
-    private let cues = Cues()
     private var lastMuted: Bool?
     private var quitting = false
 
     private func draw(muted: Bool) {
         guard let button = item.button else { return }
-        if let last = lastMuted, last != muted, model.playSound, !quitting { cues.play(muted: muted) }
+        if let last = lastMuted, last != muted, model.playSound, !quitting { model.cues.play(muted: muted, style: model.soundStyle) }
         lastMuted = muted
         setReminder(muted)
         // Same size and shape as the orange macOS "mic in use" indicator: 36 x 24 on a 30-point menu bar.
