@@ -205,10 +205,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if let last = lastMuted, last != muted, model.playSound, !quitting { cues.play(muted: muted) }
         lastMuted = muted
         setReminder(muted)
+        // Same size and shape as the orange macOS "mic in use" indicator: 36 x 24 on a 30-point menu bar.
+        let bar = button.window?.frame.height ?? 24
+        let height = max(18, min(24, bar - 6))
+        // One fixed width for both states. The icon, the open panel and the icons next to it stay still on mute.
+        item.length = (height * 1.5).rounded() + 8
         if muted {
-            // Same size and shape as the orange macOS "mic in use" indicator: 36 x 24 on a 30-point menu bar.
-            let bar = button.window?.frame.height ?? 24
-            let height = max(18, min(24, bar - 6))
             button.imageScaling = .scaleNone
             button.image = AppDelegate.mutedImage(height: height)
             button.toolTip = "Mic is muted (\(model.hotKeyLabel))"
