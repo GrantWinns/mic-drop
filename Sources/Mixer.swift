@@ -60,10 +60,21 @@ final class Mixer: ObservableObject {
 
     func volume(_ id: String) -> Float { volumes[id] ?? 1 }
 
-    func setVolume(_ id: String, _ value: Float) {
+    /// `fromSlider`: the slider sticks at 100%. It stops there when a drag reaches or crosses 100%,
+    /// however fast, and lets go only after the pointer moves a little further.
+    func setVolume(_ id: String, _ value: Float, fromSlider: Bool = false) {
         guard value.isFinite else { return }
         var v = max(0, min(Mixer.maxGain, value))
-        if abs(v - 1) < 0.04 { v = 1 }   // snap to 100%
+        if fromSlider {
+            let prev = volume(id)
+            let crossed = (prev < 1 && v >= 1) || (prev > 1 && v <= 1)
+            if prev == 1 {
+                if abs(v - 1) < 0.08 { v = 1 }
+            } else if crossed || abs(v - 1) < 0.04 {
+                v = 1
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        }
         if v == 1 {
             volumes[id] = nil
             taps.removeValue(forKey: id)?.stop()

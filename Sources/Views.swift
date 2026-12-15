@@ -93,7 +93,7 @@ struct AppRow: View {
                 .buttonStyle(.plain)
                 .help(mixer.isMuted(app.id) ? "Unmute \(app.name)" : "Mute \(app.name)")
                 Slider(value: Binding(get: { Double(mixer.volume(app.id)) },
-                                      set: { mixer.setVolume(app.id, Float($0)) }),
+                                      set: { mixer.setVolume(app.id, Float($0), fromSlider: true) }),
                        in: 0...Double(Mixer.maxGain))
                     .controlSize(.small)
             }

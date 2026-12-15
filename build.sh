@@ -50,8 +50,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc signature (no Apple Developer ID). Required for the app to launch on Apple Silicon.
-codesign --force --deep -s - "$APP"
+# Signature. With the local certificate (Tools/make-signing-cert.sh) macOS keeps the audio permission
+# across rebuilds. Without it, the signature is ad-hoc and macOS asks again after each build.
+SIGN_DIR="$HOME/.micdrop-signing"
+if [[ -f "$SIGN_DIR/signing.keychain-db" ]]; then
+  security unlock-keychain -p "$(cat "$SIGN_DIR/password")" "$SIGN_DIR/signing.keychain-db"
+  codesign --force --deep --keychain "$SIGN_DIR/signing.keychain-db" -s "Mic Drop Local Signing" "$APP"
+else
+  codesign --force --deep -s - "$APP"
+fi
 
 [[ "${1:-}" == "--no-install" ]] && { echo "Built: $APP"; exit 0; }
 
