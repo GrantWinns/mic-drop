@@ -86,6 +86,11 @@ final class Mixer: ObservableObject {
         apply(id, v)
     }
 
+    /// The user let go of the slider. If it is still held at 100%, it stays at 100%.
+    func sliderReleased(_ id: String) {
+        if caughtAt[id] != nil { lastRaw[id] = nil }
+    }
+
     /// The hold at 100% is over: go to where the pointer is now.
     private func release(_ id: String) {
         caughtAt[id] = nil

@@ -94,7 +94,8 @@ struct AppRow: View {
                 .help(mixer.isMuted(app.id) ? "Unmute \(app.name)" : "Mute \(app.name)")
                 Slider(value: Binding(get: { Double(mixer.volume(app.id)) },
                                       set: { mixer.setVolume(app.id, Float($0), fromSlider: true) }),
-                       in: 0...Double(Mixer.maxGain))
+                       in: 0...Double(Mixer.maxGain),
+                       onEditingChanged: { dragging in if !dragging { mixer.sliderReleased(app.id) } })
                     .controlSize(.small)
             }
         }
